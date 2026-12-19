@@ -9,6 +9,7 @@ interface Servicio {
 
 export default function AdminServicios() {
   const [servicios, setServicios] = useState<Servicio[]>([]);
+  const [preciosIniciales, setPreciosIniciales] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -21,8 +22,14 @@ export default function AdminServicios() {
       const res = await apiFetch("/admin/servicios", {
         credentials: "include",
       });
+      if (!res.ok) {
+        throw new Error("No se pudieron cargar los servicios");
+      }
       const data = await res.json();
       setServicios(data);
+      setPreciosIniciales(
+        Object.fromEntries(data.map((servicio: Servicio) => [servicio.id, servicio.precio])),
+      );
     } catch (err) {
       console.error("Error cargando servicios", err);
     } finally {
@@ -31,26 +38,48 @@ export default function AdminServicios() {
   };
 
   const actualizarTodosLosServicios = async () => {
+    const serviciosModificados = servicios.filter(
+      (servicio) => preciosIniciales[servicio.id] !== servicio.precio,
+    );
+
+    if (serviciosModificados.length === 0) {
+      alert("No hay cambios de precios para guardar.");
+      return;
+    }
+
+    const servicioInvalido = serviciosModificados.find(
+      (servicio) => !Number.isFinite(servicio.precio) || servicio.precio <= 0,
+    );
+    if (servicioInvalido) {
+      alert(`El precio de “${servicioInvalido.nombre}” debe ser mayor a cero.`);
+      return;
+    }
+
     setSaving(true);
 
     try {
-      await Promise.all(
-        servicios.map((s) =>
-          apiFetch(`/admin/servicios/${s.id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            credentials: "include",
-            body: JSON.stringify({ precio: s.precio }),
-          }).then((res) => {
-            if (!res.ok) throw new Error(`Error actualizando ${s.nombre}`);
-          }),
-        ),
-      );
+      for (const servicio of serviciosModificados) {
+        const res = await apiFetch(`/admin/servicios/${servicio.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ precio: servicio.precio }),
+        });
 
-      alert("Todos los servicios se actualizaron correctamente");
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          const detalle = body?.detail || `Error HTTP ${res.status}`;
+          throw new Error(`No se pudo actualizar “${servicio.nombre}”: ${detalle}`);
+        }
+      }
+
+      setPreciosIniciales(
+        Object.fromEntries(servicios.map((servicio) => [servicio.id, servicio.precio])),
+      );
+      alert("Los precios se actualizaron correctamente.");
     } catch (err) {
       console.error(err);
-      alert("Error al actualizar servicios");
+      alert(err instanceof Error ? err.message : "Error al actualizar servicios");
     } finally {
       setSaving(false);
     }
@@ -82,7 +111,7 @@ export default function AdminServicios() {
               <td>
                 <input
                   type="number"
-                  min={0}
+                  min={1}
                   value={s.precio}
                   onChange={(e) =>
                     updateField(s.id, "precio", Number(e.target.value))
